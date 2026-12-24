@@ -1,0 +1,102 @@
+# Handsoff
+
+Open apps on your Linux desktop with your voice. Say "Linux, open Firefox" and it opens.
+
+The goal is to use the whole computer without a keyboard or mouse, for people who can't use them or
+for whom it hurts. Opening apps is the first step. Switching windows, clicking and typing come next.
+
+Speech recognition runs on your own computer. Handsoff only listens for a fixed list of commands. It
+doesn't transcribe or save what you say, and nothing is sent over the network.
+
+## Status
+
+Early and experimental. It has been tested with one person's voice, on NixOS with Hyprland.
+
+- [x] Open installed apps
+- [ ] Close and switch windows, change workspaces
+- [ ] Click anywhere with a numbered grid
+- [ ] Type, scroll and dictate
+
+## Requirements
+
+- Linux with PipeWire
+- [Nix](https://nixos.org/download/) with flakes enabled
+- A microphone
+
+Opening apps doesn't depend on a specific desktop, but only Hyprland has been tried.
+
+## Usage
+
+Clone the repository, then run this inside it:
+
+```sh
+nix develop -c cargo run --release
+```
+
+The first run downloads the speech model (33 MB) and the build tools. Handsoff then lists the names it
+knows and starts listening:
+
+```
+Say "Linux, open ..."
+  Firefox / Web Browser
+  Obsidian
+  File Manager
+
+Listening. Press Ctrl+C to stop.
+```
+
+### Names it can't pronounce
+
+Handsoff looks up how to pronounce app names in an English dictionary. Names that aren't in it are
+listed when it starts. To use them, write words that sound the same in `~/.config/handsoff/aliases`,
+followed by the app id:
+
+```
+m p v = mpv
+```
+
+This also works for giving an app a second name, like `music = spotify`.
+
+## Known limits
+
+- Commands are in English only.
+- Apps that run in a terminal can't be opened yet.
+- With around 50 app names, it sometimes picks a short name that sounds similar to the right one.
+- Sentences that sound a lot like a command can trigger it.
+
+## Development
+
+`nix develop` provides everything needed to build and test:
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+To measure how well it understands you, record some commands. The file name is the app name followed
+by a number:
+
+```sh
+mkdir -p recordings/commands recordings/other
+pw-record --raw --rate 16000 --channels 1 --format s16 recordings/commands/firefox-1.raw
+```
+
+Stop each recording with Ctrl+C. Put recordings of normal talking, which should trigger nothing, in
+`recordings/other`. Then run:
+
+```sh
+cargo test --release -- --ignored --nocapture
+```
+
+The `recordings` folder is ignored by git.
+
+## Built with
+
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) for speech recognition
+- [freedesktop-desktop-entry](https://github.com/pop-os/freedesktop-desktop-entry) for finding apps
+
+## Licence
+
+[GPL-3.0](LICENSE). This covers the code in this repository. The speech model is a separate download from
+the sherpa-onnx project and has its own terms.
