@@ -4,6 +4,9 @@ use std::{
     path::Path,
 };
 
+// Words that the dictionary lacks, or gives sounds the model does not hear
+const CORRECTIONS: &str = "FIREFOX F AY1 ER0 F AA1 K S\nGHOSTTY G OW1 S T IY1\n";
+
 /// Pronunciations of English words, in the sounds the speech model knows.
 pub struct Lexicon {
     words: HashMap<String, String>,
@@ -15,11 +18,14 @@ impl Lexicon {
             let path = model_dir.join(name);
             fs::read_to_string(&path).map_err(|e| format!("could not read {}: {e}", path.display()))
         };
-        Ok(Self::parse(&read("en.phone")?, &read("tokens.txt")?))
+        Ok(Self::parse(
+            &(read("en.phone")? + "\n" + CORRECTIONS),
+            &read("tokens.txt")?,
+        ))
     }
 
     // sherpa-onnx exits the whole process on an unknown sound, so words that use one are left out.
-    fn parse(dictionary: &str, tokens: &str) -> Self {
+    pub(crate) fn parse(dictionary: &str, tokens: &str) -> Self {
         let known: HashSet<&str> = tokens
             .lines()
             .filter_map(|line| line.split_whitespace().next())

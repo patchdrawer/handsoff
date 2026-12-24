@@ -1,8 +1,10 @@
+mod apps;
 mod listen;
 mod phrases;
 
 use std::{env, error::Error, path::PathBuf, process::ExitCode};
 
+use apps::{App, SpokenName};
 use listen::{Listener, record_microphone};
 use phrases::Lexicon;
 
@@ -22,29 +24,71 @@ fn run() -> Result<(), Box<dyn Error>> {
             .ok_or("HANDSOFF_MODEL_DIR is not set, use `nix develop`")?,
     );
     let lexicon = Lexicon::load(&model_dir)?;
+    let apps = apps::installed();
+    let names = apps::spoken_names(&apps, &apps::load_aliases()?, &lexicon);
+    print_overview(&apps, &names);
 
-    let names: Vec<String> = env::args().skip(1).collect();
-    if names.is_empty() {
-        return Err("usage: handsoff <app name>...".into());
-    }
-    let phrases = names
+    let wake = lexicon
+        .sounds("linux open")
+        .ok_or("the dictionary has no \"linux open\"")?;
+    let phrases: Vec<String> = names
         .iter()
-        .map(|name| {
-            lexicon
-                .sounds(&format!("linux open {name}"))
-                .ok_or_else(|| format!("\"{name}\" has a word that is not in the dictionary"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|name| format!("{wake} {}", name.sounds))
+        .collect();
+    if phrases.is_empty() {
+        return Err("found no apps that can be opened by voice".into());
+    }
 
     let listener = Listener::new(&model_dir, &phrases)?;
     let mut recorder = record_microphone()?;
     let audio = recorder.stdout.take().ok_or("pw-record has no output")?;
-    println!("Listening. Say \"Linux, open {}\".", names.join(" / "));
-    listener.run(audio, |index| println!("Heard: {}", names[index]))?;
+    println!("\nListening. Press Ctrl+C to stop.");
+    listener.run(audio, |index| {
+        let app = &apps[names[index].app];
+        println!("Opening {}", app.name);
+        if let Err(e) = app.launch() {
+            eprintln!("Could not open {}: {e}", app.name);
+        }
+    })?;
 
     Err(format!(
         "the microphone stopped: pw-record ended with {}",
         recorder.wait()?
     )
     .into())
+}
+
+fn print_overview(apps: &[App], names: &[SpokenName]) {
+    println!("Say \"Linux, open ...\"");
+    let mut unnamed = Vec::new();
+    let mut unsupported = Vec::new();
+    for (index, app) in apps.iter().enumerate() {
+        let spoken: Vec<&str> = names
+            .iter()
+            .filter(|name| name.app == index)
+            .map(|name| name.text.as_str())
+            .collect();
+        if app.needs_terminal {
+            unsupported.push(app.name.as_str());
+        } else if spoken.is_empty() {
+            unnamed.push(format!("  {} = {}", app.name, app.id));
+        } else {
+            println!("  {}", spoken.join(" / "));
+        }
+    }
+    if !unnamed.is_empty()
+        && let Some(path) = apps::aliases_path()
+    {
+        println!(
+            "\nNo known pronunciation. Add `words that sound like it = app id` to {}:\n{}",
+            path.display(),
+            unnamed.join("\n")
+        );
+    }
+    if !unsupported.is_empty() {
+        println!(
+            "\nTerminal apps can't be opened yet: {}",
+            unsupported.join(", ")
+        );
+    }
 }
