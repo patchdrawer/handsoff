@@ -4,3 +4,5 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# Must match the sherpa-onnx version in flake.lock
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
