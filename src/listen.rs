@@ -89,7 +89,7 @@ mod tests {
     use std::{cell::Cell, env, fs, path::PathBuf, thread};
 
     use super::*;
-    use crate::phrases::Lexicon;
+    use crate::phrases::{Lexicon, OPEN_COMMAND};
 
     fn model_dir() -> PathBuf {
         env::var_os("HANDSOFF_MODEL_DIR").unwrap().into()
@@ -177,7 +177,7 @@ mod tests {
         let lexicon = Lexicon::load(&model_dir).unwrap();
         let phrases: Vec<String> = apps
             .iter()
-            .map(|app| lexicon.sounds(&format!("linux open {app}")).unwrap())
+            .map(|app| lexicon.sounds(&format!("{OPEN_COMMAND} {app}")).unwrap())
             .collect();
         let listener = Listener::new(&model_dir, &phrases).unwrap();
 

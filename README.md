@@ -1,6 +1,6 @@
 # Handsoff
 
-Open apps on your Linux desktop with your voice. Say "Linux, open Firefox" and it opens.
+Open apps on your Linux desktop with your voice. Say "Hey Linux, open Firefox" and it opens.
 
 The goal is to use the whole computer without a keyboard or mouse, for people who can't use them or
 for whom it hurts. Opening apps is the first step. Switching windows, clicking and typing come next.
@@ -37,7 +37,7 @@ The first run downloads the speech model (33 MB) and the build tools. Handsoff t
 knows and starts listening:
 
 ```
-Say "Linux, open ..."
+Say "Hey Linux, open ..."
   Firefox / Web Browser
   Obsidian
   File Manager

@@ -6,7 +6,7 @@ use std::{env, error::Error, path::PathBuf, process::ExitCode};
 
 use apps::{App, SpokenName};
 use listen::{Listener, record_microphone};
-use phrases::Lexicon;
+use phrases::{Lexicon, OPEN_COMMAND};
 
 fn main() -> ExitCode {
     match run() {
@@ -28,12 +28,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let names = apps::spoken_names(&apps, &apps::load_aliases()?, &lexicon);
     print_overview(&apps, &names);
 
-    let wake = lexicon
-        .sounds("linux open")
-        .ok_or("the dictionary has no \"linux open\"")?;
+    let open_command = lexicon
+        .sounds(OPEN_COMMAND)
+        .ok_or("the dictionary lacks the words of the open command")?;
     let phrases: Vec<String> = names
         .iter()
-        .map(|name| format!("{wake} {}", name.sounds))
+        .map(|name| format!("{open_command} {}", name.sounds))
         .collect();
     if phrases.is_empty() {
         return Err("found no apps that can be opened by voice".into());
@@ -59,7 +59,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn print_overview(apps: &[App], names: &[SpokenName]) {
-    println!("Say \"Linux, open ...\"");
+    println!("Say \"Hey Linux, open ...\"");
     let mut unnamed = Vec::new();
     let mut unsupported = Vec::new();
     for (index, app) in apps.iter().enumerate() {

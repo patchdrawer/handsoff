@@ -4,6 +4,9 @@ use std::{
     path::Path,
 };
 
+/// Comes before the name of the app to open.
+pub const OPEN_COMMAND: &str = "hey linux open";
+
 // Words that the dictionary lacks, or gives sounds the model does not hear
 const CORRECTIONS: &str = "FIREFOX F AY1 ER0 F AA1 K S\nGHOSTTY G OW1 S T IY1\n";
 
