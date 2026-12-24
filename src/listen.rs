@@ -11,6 +11,8 @@ const SAMPLE_RATE: i32 = 16_000;
 const CHUNK_BYTES: usize = 3_200; // 100 ms of 16-bit mono
 // At the default of 1.0, clearly spoken commands are often missed
 const PHRASE_BOOST: f32 = 2.0;
+// The default of 4 loses commands early on, because they all start with the same words
+const CANDIDATES: i32 = 16;
 
 pub struct Listener {
     spotter: KeywordSpotter,
@@ -29,6 +31,7 @@ impl Listener {
         model.tokens = file("tokens.txt");
         model.num_threads = 1;
         config.keywords_score = PHRASE_BOOST;
+        config.max_active_paths = CANDIDATES;
         config.keywords_buf = Some(
             phrases
                 .iter()
