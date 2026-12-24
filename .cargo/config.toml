@@ -1,0 +1,7 @@
+# Replaces the build script of sherpa-onnx-sys, which downloads or copies the libraries.
+# The Nix dev shell provides them instead.
+[target.x86_64-unknown-linux-gnu.sherpa-onnx]
+rustc-link-lib = ["sherpa-onnx-c-api", "onnxruntime"]
+
+[target.aarch64-unknown-linux-gnu.sherpa-onnx]
+rustc-link-lib = ["sherpa-onnx-c-api", "onnxruntime"]

@@ -45,8 +45,6 @@
             pkgs.pipewire
           ];
 
-          # Without this the sherpa-onnx crate downloads prebuilt binaries
-          SHERPA_ONNX_LIB_DIR = "${pkgs.sherpa-onnx}/lib";
           HANDSOFF_MODEL_DIR = "${model}";
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
         };
