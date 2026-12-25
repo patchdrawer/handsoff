@@ -1,4 +1,5 @@
 mod apps;
+mod hyprland;
 mod listen;
 mod phrases;
 
@@ -6,7 +7,43 @@ use std::{env, error::Error, path::PathBuf, process::ExitCode};
 
 use apps::{App, SpokenName};
 use listen::{Listener, record_microphone};
-use phrases::{Lexicon, OPEN_COMMAND};
+use phrases::{Lexicon, WAKE_PHRASE};
+
+const WORKSPACES: [&str; 10] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
+/// `Open` and `GoTo` hold the index of the app.
+enum Command {
+    Open(usize),
+    GoTo(usize),
+    CloseWindow,
+    GoToWorkspace(usize),
+}
+
+impl Command {
+    fn run(&self, apps: &[App]) {
+        let (action, result) = match *self {
+            Self::Open(app) => (
+                format!("open {}", apps[app].name),
+                apps[app].launch().map_err(|e| e.to_string()),
+            ),
+            Self::GoTo(app) => (
+                format!("go to {}", apps[app].name),
+                hyprland::go_to_window(&apps[app].window_classes),
+            ),
+            Self::CloseWindow => ("close window".to_owned(), hyprland::close_window()),
+            Self::GoToWorkspace(number) => (
+                format!("go to workspace {number}"),
+                hyprland::go_to_workspace(number),
+            ),
+        };
+        match result {
+            Ok(()) => println!("{action}"),
+            Err(e) => eprintln!("Could not {action}: {e}"),
+        }
+    }
+}
 
 fn main() -> ExitCode {
     match run() {
@@ -28,28 +65,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let names = apps::spoken_names(&apps, &apps::load_aliases()?, &lexicon);
     print_overview(&apps, &names);
 
-    let open_command = lexicon
-        .sounds(OPEN_COMMAND)
-        .ok_or("the dictionary lacks the words of the open command")?;
-    let phrases: Vec<String> = names
-        .iter()
-        .map(|name| format!("{open_command} {}", name.sounds))
-        .collect();
-    if phrases.is_empty() {
-        return Err("found no apps that can be opened by voice".into());
-    }
-
+    let (phrases, commands): (Vec<_>, Vec<_>) = commands(&names, &lexicon)?.into_iter().unzip();
     let listener = Listener::new(&model_dir, &phrases)?;
     let mut recorder = record_microphone()?;
     let audio = recorder.stdout.take().ok_or("pw-record has no output")?;
     println!("\nListening. Press Ctrl+C to stop.");
-    listener.run(audio, |index| {
-        let app = &apps[names[index].app];
-        println!("Opening {}", app.name);
-        if let Err(e) = app.launch() {
-            eprintln!("Could not open {}: {e}", app.name);
-        }
-    })?;
+    listener.run(audio, |index| commands[index].run(&apps))?;
 
     Err(format!(
         "the microphone stopped: pw-record ended with {}",
@@ -58,8 +79,30 @@ fn run() -> Result<(), Box<dyn Error>> {
     .into())
 }
 
+/// Returns the sounds of each command.
+fn commands(names: &[SpokenName], lexicon: &Lexicon) -> Result<Vec<(String, Command)>, String> {
+    let sounds = |words: &str| {
+        lexicon
+            .sounds(&format!("{WAKE_PHRASE} {words}"))
+            .ok_or_else(|| format!("the dictionary lacks a word of \"{WAKE_PHRASE} {words}\""))
+    };
+    let mut commands = vec![(sounds("close window")?, Command::CloseWindow)];
+    for (index, number) in WORKSPACES.iter().enumerate() {
+        let phrase = sounds(&format!("workspace {number}"))?;
+        commands.push((phrase, Command::GoToWorkspace(index + 1)));
+    }
+    let (open, go_to) = (sounds("open")?, sounds("go to")?);
+    for name in names {
+        commands.push((format!("{open} {}", name.sounds), Command::Open(name.app)));
+        commands.push((format!("{go_to} {}", name.sounds), Command::GoTo(name.app)));
+    }
+    Ok(commands)
+}
+
 fn print_overview(apps: &[App], names: &[SpokenName]) {
-    println!("Say \"Hey Linux, open ...\"");
+    println!("Say \"Hey Linux\" and then:");
+    println!("  close window\n  workspace one ... workspace ten\n  open ... / go to ...");
+    println!("\nApps:");
     let mut unnamed = Vec::new();
     let mut unsupported = Vec::new();
     for (index, app) in apps.iter().enumerate() {

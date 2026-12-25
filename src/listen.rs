@@ -12,7 +12,7 @@ const CHUNK_BYTES: usize = 3_200; // 100 ms of 16-bit mono
 // At the default of 1.0, clearly spoken commands are often missed
 const PHRASE_BOOST: f32 = 2.0;
 // The default of 4 loses commands early on, because they all start with the same words
-const CANDIDATES: i32 = 16;
+const CANDIDATES: i32 = 32;
 
 pub struct Listener {
     spotter: KeywordSpotter,
@@ -89,7 +89,7 @@ mod tests {
     use std::{cell::Cell, env, fs, path::PathBuf, thread};
 
     use super::*;
-    use crate::phrases::{Lexicon, OPEN_COMMAND};
+    use crate::phrases::{Lexicon, WAKE_PHRASE};
 
     fn model_dir() -> PathBuf {
         env::var_os("HANDSOFF_MODEL_DIR").unwrap().into()
@@ -151,7 +151,7 @@ mod tests {
         }
     }
 
-    /// Expects `recordings/commands/<app>-<take>.raw` and `recordings/other/*.raw`,
+    /// Expects `recordings/commands/<command>-<take>.raw` and `recordings/other/*.raw`,
     /// recorded with the same options as [`record_microphone`].
     #[test]
     #[ignore = "needs your own recordings"]
@@ -165,19 +165,19 @@ mod tests {
             files.sort();
             files
         };
-        let app_of = |path: &Path| -> String {
+        let command_of = |path: &Path| -> String {
             let stem = path.file_stem().unwrap().to_str().unwrap();
             stem.rsplit_once('-').unwrap().0.to_owned()
         };
 
-        let commands = raw_files("recordings/commands");
-        let mut apps: Vec<String> = commands.iter().map(|path| app_of(path)).collect();
-        apps.dedup();
+        let recordings = raw_files("recordings/commands");
+        let mut commands: Vec<String> = recordings.iter().map(|path| command_of(path)).collect();
+        commands.dedup();
         let model_dir = model_dir();
         let lexicon = Lexicon::load(&model_dir).unwrap();
-        let phrases: Vec<String> = apps
+        let phrases: Vec<String> = commands
             .iter()
-            .map(|app| lexicon.sounds(&format!("{OPEN_COMMAND} {app}")).unwrap())
+            .map(|command| lexicon.sounds(&format!("{WAKE_PHRASE} {command}")).unwrap())
             .collect();
         let listener = Listener::new(&model_dir, &phrases).unwrap();
 
@@ -196,14 +196,14 @@ mod tests {
                 })
                 .collect();
             let mut right = 0;
-            for path in &commands {
+            for path in &recordings {
                 let heard = hear(&listener, &fs::read(path).unwrap());
-                let expected = app_of(path);
-                let ok = matches!(heard[..], [(index, _)] if apps[index] == expected);
+                let expected = command_of(path);
+                let ok = matches!(heard[..], [(index, _)] if commands[index] == expected);
                 right += usize::from(ok);
                 let heard: Vec<String> = heard
                     .iter()
-                    .map(|(index, delay)| format!("{} after {delay:.2} s", apps[*index]))
+                    .map(|(index, delay)| format!("{} after {delay:.2} s", commands[*index]))
                     .collect();
                 println!("{} {expected}: {heard:?}", if ok { "ok  " } else { "MISS" });
             }
@@ -213,9 +213,9 @@ mod tests {
 
         println!(
             "{right}/{} right, {false_triggers} false triggers",
-            commands.len()
+            recordings.len()
         );
-        assert!(right * 10 >= commands.len() * 9);
+        assert!(right * 10 >= recordings.len() * 9);
         assert_eq!(false_triggers, 0);
     }
 }

@@ -4,11 +4,11 @@ use std::{
     path::Path,
 };
 
-/// Comes before the name of the app to open.
-pub const OPEN_COMMAND: &str = "hey linux open";
+/// Comes before every command.
+pub const WAKE_PHRASE: &str = "hey linux";
 
 // Words that the dictionary lacks, or gives sounds the model does not hear
-const CORRECTIONS: &str = "FIREFOX F AY1 ER0 F AA1 K S\nGHOSTTY G OW1 S T IY1\n";
+const CORRECTIONS: &str = "FIREFOX F AY1 ER0 F AA1 K S\nGHOSTTY G OW1 S T IY1\nCLOSE K L OW1 Z\n";
 
 /// Pronunciations of English words, in the sounds the speech model knows.
 pub struct Lexicon {

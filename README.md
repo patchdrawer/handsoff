@@ -1,9 +1,9 @@
 # Handsoff
 
-Open apps on your Linux desktop with your voice. Say "Hey Linux, open Firefox" and it opens.
+Control your Linux desktop with your voice. Say "Hey Linux, open Firefox" and it opens.
 
 The goal is to use the whole computer without a keyboard or mouse, for people who can't use them or
-for whom it hurts. Opening apps is the first step. Switching windows, clicking and typing come next.
+for whom it hurts. Opening apps and switching windows work today. Clicking and typing come next.
 
 Speech recognition runs on your own computer. Handsoff only listens for a fixed list of commands. It
 doesn't transcribe or save what you say, and nothing is sent over the network.
@@ -13,7 +13,7 @@ doesn't transcribe or save what you say, and nothing is sent over the network.
 Early and experimental. It has been tested with one person's voice, on NixOS with Hyprland.
 
 - [x] Open installed apps
-- [ ] Close and switch windows, change workspaces
+- [x] Close and switch windows, change workspaces (Hyprland only)
 - [ ] Click anywhere with a numbered grid
 - [ ] Type, scroll and dictate
 
@@ -23,7 +23,8 @@ Early and experimental. It has been tested with one person's voice, on NixOS wit
 - [Nix](https://nixos.org/download/) with flakes enabled
 - A microphone
 
-Opening apps doesn't depend on a specific desktop, but only Hyprland has been tried.
+Opening apps doesn't depend on a specific desktop, but only Hyprland has been tried. The window and
+workspace commands need Hyprland with a Lua config (`hyprland.lua`).
 
 ## Usage
 
@@ -37,13 +38,21 @@ The first run downloads the speech model (33 MB) and the build tools. Handsoff t
 knows and starts listening:
 
 ```
-Say "Hey Linux, open ..."
+Say "Hey Linux" and then:
+  close window
+  workspace one ... workspace ten
+  open ... / go to ...
+
+Apps:
   Firefox / Web Browser
   Obsidian
   File Manager
 
 Listening. Press Ctrl+C to stop.
 ```
+
+"Close window" closes the window that has focus. "Go to" switches to a window of an app that is already
+open.
 
 ### Names it can't pronounce
 
@@ -62,6 +71,7 @@ This also works for giving an app a second name, like `music = spotify`.
 - Commands are in English only.
 - Apps that run in a terminal can't be opened yet.
 - With around 50 app names, it sometimes picks a short name that sounds similar to the right one.
+- Workspace numbers that sound alike can get mixed up.
 - Sentences that sound a lot like a command can trigger it.
 
 ## Development
@@ -74,12 +84,12 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-To measure how well it understands you, record some commands. The file name is the app name followed
-by a number:
+To measure how well it understands you, record some commands. The file name is what you say
+after "Hey Linux", followed by a number:
 
 ```sh
 mkdir -p recordings/commands recordings/other
-pw-record --raw --rate 16000 --channels 1 --format s16 recordings/commands/firefox-1.raw
+pw-record --raw --rate 16000 --channels 1 --format s16 "recordings/commands/open firefox-1.raw"
 ```
 
 Stop each recording with Ctrl+C. Put recordings of normal talking, which should trigger nothing, in

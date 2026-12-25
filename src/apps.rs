@@ -16,6 +16,7 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub needs_terminal: bool,
+    pub window_classes: Vec<String>,
     generic_name: Option<String>,
     command: Vec<String>,
 }
@@ -28,6 +29,11 @@ impl App {
             id: entry.id().to_owned(),
             name: entry.name(locales)?.into_owned(),
             needs_terminal: entry.terminal(),
+            window_classes: [Some(entry.id()), entry.startup_wm_class()]
+                .into_iter()
+                .flatten()
+                .map(str::to_owned)
+                .collect(),
             generic_name: entry.generic_name(locales).map(|name| name.into_owned()),
             command: entry.parse_exec().ok()?,
         })
@@ -112,7 +118,7 @@ fn parse_aliases(text: &str) -> Result<Vec<Alias>, String> {
         .collect()
 }
 
-/// Something the user can say to open `apps[app]`.
+/// Something the user can call `apps[app]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpokenName {
     pub text: String,
@@ -167,6 +173,7 @@ mod tests {
             id: id.to_owned(),
             name: name.to_owned(),
             needs_terminal: false,
+            window_classes: Vec::new(),
             generic_name: generic_name.map(str::to_owned),
             command: vec!["true".to_owned()],
         }
@@ -259,7 +266,7 @@ mod tests {
         write(
             "system",
             "ours",
-            "Name=Ours\nExec=app\nOnlyShowIn=Hyprland;\nTerminal=true",
+            "Name=Ours\nExec=app\nOnlyShowIn=Hyprland;\nTerminal=true\nStartupWMClass=Our App",
         );
 
         let folders = ["user", "system"].map(|folder| root.join(folder));
@@ -272,5 +279,7 @@ mod tests {
             .collect();
         assert_eq!(found, [("User copy", false), ("Ours", true)]);
         assert_eq!(apps[0].command, ["my app", "--new"]);
+        assert_eq!(apps[0].window_classes, ["both"]);
+        assert_eq!(apps[1].window_classes, ["ours", "Our App"]);
     }
 }
