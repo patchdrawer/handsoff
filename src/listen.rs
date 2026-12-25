@@ -235,6 +235,7 @@ mod tests {
     #[test]
     #[ignore = "needs your own recordings"]
     fn recognizes_recordings() {
+        const PART_BYTES: usize = 150 * 32_000; // 150 seconds
         let raw_files = |dir: &str| -> Vec<PathBuf> {
             let mut files: Vec<_> = fs::read_dir(dir)
                 .unwrap()
@@ -277,19 +278,17 @@ mod tests {
         };
 
         let (right, false_triggers) = thread::scope(|scope| {
-            let other: Vec<_> = raw_files("recordings/other")
-                .into_iter()
-                .map(|path| {
-                    let listener = &listener;
-                    scope.spawn(move || {
-                        let audio = fs::read(&path).unwrap();
-                        let seconds = audio.len() / 32_000;
+            let mut other = Vec::new();
+            for path in raw_files("recordings/other") {
+                for (part, audio) in fs::read(&path).unwrap().chunks(PART_BYTES).enumerate() {
+                    let (listener, path, audio) = (&listener, path.clone(), audio.to_vec());
+                    other.push(scope.spawn(move || {
                         let triggers = hear(listener, &audio).len();
-                        println!("{} ({seconds} s): {triggers} triggers", path.display());
+                        println!("{} part {part}: {triggers} triggers", path.display());
                         triggers
-                    })
-                })
-                .collect();
+                    }));
+                }
+            }
             let scores: Vec<_> = recordings
                 .chunks(recordings.len().div_ceil(4))
                 .map(|part| scope.spawn(|| part.iter().filter(|path| score(path)).count()))
