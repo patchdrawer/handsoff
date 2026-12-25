@@ -71,7 +71,6 @@ This also works for giving an app a second name, like `music = spotify`.
 - Commands are in English only.
 - Apps that run in a terminal can't be opened yet.
 - With around 50 app names, it sometimes picks a short name that sounds similar to the right one.
-- Workspace numbers that sound alike can get mixed up.
 - Sentences that sound a lot like a command can trigger it.
 
 ## Development

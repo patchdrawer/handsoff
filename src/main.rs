@@ -6,12 +6,8 @@ mod phrases;
 use std::{env, error::Error, path::PathBuf, process::ExitCode};
 
 use apps::{App, SpokenName};
-use listen::{Listener, record_microphone};
+use listen::{Heard, Listener, record_microphone};
 use phrases::{Lexicon, WAKE_PHRASE};
-
-const WORKSPACES: [&str; 10] = [
-    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-];
 
 /// `Open` and `GoTo` hold the index of the app.
 enum Command {
@@ -66,11 +62,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     print_overview(&apps, &names);
 
     let (phrases, commands): (Vec<_>, Vec<_>) = commands(&names, &lexicon)?.into_iter().unzip();
-    let listener = Listener::new(&model_dir, &phrases)?;
+    let listener = Listener::new(&model_dir, &lexicon, &phrases)?;
     let mut recorder = record_microphone()?;
     let audio = recorder.stdout.take().ok_or("pw-record has no output")?;
     println!("\nListening. Press Ctrl+C to stop.");
-    listener.run(audio, |index| commands[index].run(&apps))?;
+    listener.run(audio, |heard| match heard {
+        Heard::Phrase(index) => commands[index].run(&apps),
+        Heard::Workspace(number) => Command::GoToWorkspace(number).run(&apps),
+    })?;
 
     Err(format!(
         "the microphone stopped: pw-record ended with {}",
@@ -79,18 +78,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     .into())
 }
 
-/// Returns the sounds of each command.
+/// Returns the sounds of each command, except for workspaces, which the listener handles.
 fn commands(names: &[SpokenName], lexicon: &Lexicon) -> Result<Vec<(String, Command)>, String> {
-    let sounds = |words: &str| {
-        lexicon
-            .sounds(&format!("{WAKE_PHRASE} {words}"))
-            .ok_or_else(|| format!("the dictionary lacks a word of \"{WAKE_PHRASE} {words}\""))
-    };
+    let sounds = |words: &str| lexicon.command_sounds(&format!("{WAKE_PHRASE} {words}"));
     let mut commands = vec![(sounds("close window")?, Command::CloseWindow)];
-    for (index, number) in WORKSPACES.iter().enumerate() {
-        let phrase = sounds(&format!("workspace {number}"))?;
-        commands.push((phrase, Command::GoToWorkspace(index + 1)));
-    }
     let (open, go_to) = (sounds("open")?, sounds("go to")?);
     for name in names {
         commands.push((format!("{open} {}", name.sounds), Command::Open(name.app)));

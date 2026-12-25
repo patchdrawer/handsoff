@@ -1,53 +1,80 @@
 use std::{
+    collections::VecDeque,
     error::Error,
     io::{self, Read},
     path::Path,
     process::{Child, Command, Stdio},
 };
 
-use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig};
+use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineStream};
+
+use crate::phrases::{Lexicon, WAKE_PHRASE, WORKSPACES};
 
 const SAMPLE_RATE: i32 = 16_000;
 const CHUNK_BYTES: usize = 3_200; // 100 ms of 16-bit mono
-// At the default of 1.0, clearly spoken commands are often missed
-const PHRASE_BOOST: f32 = 2.0;
-// The default of 4 loses commands early on, because they all start with the same words
-const CANDIDATES: i32 = 32;
+const REPLAYED_CHUNKS: usize = 15;
+const CHUNKS_TO_SAY_NUMBER: usize = 20;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heard {
+    /// The index of the phrase.
+    Phrase(usize),
+    /// The number of the workspace.
+    Workspace(usize),
+}
+
+/// After a start as long as "hey linux workspace", short numbers win over the right one.
+/// So that start is one phrase, and the number is then recognized without the wake phrase.
 pub struct Listener {
-    spotter: KeywordSpotter,
+    phrases: KeywordSpotter,
+    workspace_start: usize,
+    workspaces: KeywordSpotter,
 }
 
 impl Listener {
-    /// Takes phrases as sounds, see [`Lexicon::sounds`](crate::phrases::Lexicon::sounds).
-    pub fn new(model_dir: &Path, phrases: &[String]) -> Result<Self, Box<dyn Error>> {
-        let file = |name: &str| Some(model_dir.join(name).to_string_lossy().into_owned());
+    /// Takes phrases as sounds, see [`Lexicon::sounds`]. Workspace commands are always included.
+    pub fn new(
+        model_dir: &Path,
+        lexicon: &Lexicon,
+        phrases: &[String],
+    ) -> Result<Self, Box<dyn Error>> {
+        let workspace_start = phrases.len();
+        let mut phrases = phrases.to_vec();
+        phrases.push(lexicon.command_sounds(&format!("{WAKE_PHRASE} workspace"))?);
+        let workspaces = WORKSPACES
+            .iter()
+            .map(|number| lexicon.command_sounds(&format!("workspace {number}")))
+            .collect::<Result<Vec<_>, _>>()?;
 
-        let mut config = KeywordSpotterConfig::default();
-        let model = &mut config.model_config;
-        model.transducer.encoder = file("encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx");
-        model.transducer.decoder = file("decoder-epoch-13-avg-2-chunk-16-left-64.onnx");
-        model.transducer.joiner = file("joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx");
-        model.tokens = file("tokens.txt");
-        model.num_threads = 1;
-        config.keywords_score = PHRASE_BOOST;
-        config.max_active_paths = CANDIDATES;
-        config.keywords_buf = Some(
-            phrases
-                .iter()
-                .enumerate()
-                .map(|(index, sounds)| format!("{sounds} @{index}\n"))
-                .collect(),
-        );
+        let config = KeywordSpotterConfig {
+            // At the default of 1.0, clearly spoken commands are often missed
+            keywords_score: 2.0,
+            // The default of 4 loses commands early on, because they all start with the same words
+            max_active_paths: 32,
+            ..Default::default()
+        };
+        let phrases = create_spotter(config, model_dir, &phrases)?;
 
-        let spotter =
-            KeywordSpotter::create(&config).ok_or("could not start the speech recognizer")?;
-        Ok(Self { spotter })
+        let config = KeywordSpotterConfig {
+            max_active_paths: 16,
+            // At the default of 1, "ten" is cut short and heard as "two"
+            num_trailing_blanks: 3,
+            ..Default::default()
+        };
+        let workspaces = create_spotter(config, model_dir, &workspaces)?;
+
+        Ok(Self {
+            phrases,
+            workspace_start,
+            workspaces,
+        })
     }
 
-    /// Calls `heard` with the index of each recognized phrase until the audio ends.
-    pub fn run(&self, mut audio: impl Read, mut heard: impl FnMut(usize)) -> io::Result<()> {
-        let stream = self.spotter.create_stream();
+    /// Calls `heard` for each recognized command until the audio ends.
+    pub fn run(&self, mut audio: impl Read, mut heard: impl FnMut(Heard)) -> io::Result<()> {
+        let stream = self.phrases.create_stream();
+        let mut recent = VecDeque::with_capacity(REPLAYED_CHUNKS);
+        let mut number: Option<(OnlineStream, usize)> = None;
         let mut chunk = [0; CHUNK_BYTES];
         loop {
             match audio.read_exact(&mut chunk) {
@@ -60,18 +87,71 @@ impl Listener {
                 .iter()
                 .map(|&sample| f32::from(i16::from_le_bytes(sample)) / 32_768.0)
                 .collect();
-            stream.accept_waveform(SAMPLE_RATE, &samples);
 
-            while self.spotter.is_ready(&stream) {
-                self.spotter.decode(&stream);
-                let result = self.spotter.get_result(&stream);
-                if let Some(index) = result.and_then(|r| r.keyword.parse().ok()) {
-                    self.spotter.reset(&stream);
-                    heard(index);
+            if let Some((stream, chunks_left)) = &mut number {
+                stream.accept_waveform(SAMPLE_RATE, &samples);
+                *chunks_left -= 1;
+                if let Some(index) = next_phrase(&self.workspaces, stream) {
+                    heard(Heard::Workspace(index + 1));
+                    number = None;
+                } else if *chunks_left == 0 {
+                    number = None;
+                }
+            }
+
+            stream.accept_waveform(SAMPLE_RATE, &samples);
+            if recent.len() == REPLAYED_CHUNKS {
+                recent.pop_front();
+            }
+            recent.push_back(samples);
+            while let Some(index) = next_phrase(&self.phrases, &stream) {
+                if index == self.workspace_start {
+                    let stream = self.workspaces.create_stream();
+                    for samples in &recent {
+                        stream.accept_waveform(SAMPLE_RATE, samples);
+                    }
+                    number = Some((stream, CHUNKS_TO_SAY_NUMBER));
+                } else {
+                    heard(Heard::Phrase(index));
                 }
             }
         }
     }
+}
+
+fn create_spotter(
+    mut config: KeywordSpotterConfig,
+    model_dir: &Path,
+    phrases: &[String],
+) -> Result<KeywordSpotter, &'static str> {
+    let file = |name: &str| Some(model_dir.join(name).to_string_lossy().into_owned());
+    let model = &mut config.model_config;
+    model.transducer.encoder = file("encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx");
+    model.transducer.decoder = file("decoder-epoch-13-avg-2-chunk-16-left-64.onnx");
+    model.transducer.joiner = file("joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx");
+    model.tokens = file("tokens.txt");
+    model.num_threads = 1;
+    config.keywords_buf = Some(
+        phrases
+            .iter()
+            .enumerate()
+            .map(|(index, sounds)| format!("{sounds} @{index}\n"))
+            .collect(),
+    );
+    KeywordSpotter::create(&config).ok_or("could not start the speech recognizer")
+}
+
+/// Returns the index of the next recognized phrase in the audio so far.
+fn next_phrase(spotter: &KeywordSpotter, stream: &OnlineStream) -> Option<usize> {
+    while spotter.is_ready(stream) {
+        spotter.decode(stream);
+        let result = spotter.get_result(stream);
+        if let Some(index) = result.and_then(|r| r.keyword.parse().ok()) {
+            spotter.reset(stream);
+            return Some(index);
+        }
+    }
+    None
 }
 
 /// Records 16 kHz mono audio from the default microphone to the child's stdout.
@@ -89,14 +169,13 @@ mod tests {
     use std::{cell::Cell, env, fs, path::PathBuf, thread};
 
     use super::*;
-    use crate::phrases::{Lexicon, WAKE_PHRASE};
 
     fn model_dir() -> PathBuf {
         env::var_os("HANDSOFF_MODEL_DIR").unwrap().into()
     }
 
     /// Returns what was heard and how many seconds after the last speech.
-    fn hear(listener: &Listener, audio: &[u8]) -> Vec<(usize, f32)> {
+    fn hear(listener: &Listener, audio: &[u8]) -> Vec<(Heard, f32)> {
         const BYTES_PER_SECOND: f32 = 32_000.0;
         let loudness: Vec<f32> = audio.as_chunks().0.iter().map(loudness).collect();
         let loudest = loudness.iter().copied().fold(0.0, f32::max);
@@ -110,8 +189,8 @@ mod tests {
         let counted = CountingReader(audio.chain(silence), &read);
         let mut heard = Vec::new();
         listener
-            .run(counted, |index| {
-                heard.push((index, read.get() as f32 / BYTES_PER_SECOND - speech_end));
+            .run(counted, |command| {
+                heard.push((command, read.get() as f32 / BYTES_PER_SECOND - speech_end));
             })
             .unwrap();
         heard
@@ -142,12 +221,12 @@ mod tests {
         let model_dir = model_dir();
         let lexicon = Lexicon::load(&model_dir).unwrap();
         let phrases = ["light up", "lovely child"].map(|p| lexicon.sounds(p).unwrap());
-        let listener = Listener::new(&model_dir, &phrases).unwrap();
+        let listener = Listener::new(&model_dir, &lexicon, &phrases).unwrap();
 
         for (file, expected) in [("en_0.wav", 0), ("en_1.wav", 1)] {
             let audio = fs::read(model_dir.join("test_wavs").join(file)).unwrap();
-            let heard: Vec<usize> = hear(&listener, &audio).iter().map(|h| h.0).collect();
-            assert_eq!(heard, [expected], "{file}");
+            let heard: Vec<Heard> = hear(&listener, &audio).iter().map(|h| h.0).collect();
+            assert_eq!(heard, [Heard::Phrase(expected)], "{file}");
         }
     }
 
@@ -173,13 +252,29 @@ mod tests {
         let recordings = raw_files("recordings/commands");
         let mut commands: Vec<String> = recordings.iter().map(|path| command_of(path)).collect();
         commands.dedup();
+        commands.retain(|command| !command.starts_with("workspace "));
         let model_dir = model_dir();
         let lexicon = Lexicon::load(&model_dir).unwrap();
         let phrases: Vec<String> = commands
             .iter()
             .map(|command| lexicon.sounds(&format!("{WAKE_PHRASE} {command}")).unwrap())
             .collect();
-        let listener = Listener::new(&model_dir, &phrases).unwrap();
+        let listener = Listener::new(&model_dir, &lexicon, &phrases).unwrap();
+        let name = |heard: Heard| match heard {
+            Heard::Phrase(index) => commands[index].clone(),
+            Heard::Workspace(number) => format!("workspace {}", WORKSPACES[number - 1]),
+        };
+        let score = |path: &PathBuf| {
+            let heard = hear(&listener, &fs::read(path).unwrap());
+            let expected = command_of(path);
+            let ok = matches!(heard[..], [(command, _)] if name(command) == expected);
+            let heard: Vec<String> = heard
+                .iter()
+                .map(|&(command, delay)| format!("{} after {delay:.2} s", name(command)))
+                .collect();
+            println!("{} {expected}: {heard:?}", if ok { "ok  " } else { "MISS" });
+            ok
+        };
 
         let (right, false_triggers) = thread::scope(|scope| {
             let other: Vec<_> = raw_files("recordings/other")
@@ -195,18 +290,11 @@ mod tests {
                     })
                 })
                 .collect();
-            let mut right = 0;
-            for path in &recordings {
-                let heard = hear(&listener, &fs::read(path).unwrap());
-                let expected = command_of(path);
-                let ok = matches!(heard[..], [(index, _)] if commands[index] == expected);
-                right += usize::from(ok);
-                let heard: Vec<String> = heard
-                    .iter()
-                    .map(|(index, delay)| format!("{} after {delay:.2} s", commands[*index]))
-                    .collect();
-                println!("{} {expected}: {heard:?}", if ok { "ok  " } else { "MISS" });
-            }
+            let scores: Vec<_> = recordings
+                .chunks(recordings.len().div_ceil(4))
+                .map(|part| scope.spawn(|| part.iter().filter(|path| score(path)).count()))
+                .collect();
+            let right: usize = scores.into_iter().map(|s| s.join().unwrap()).sum();
             let false_triggers: usize = other.into_iter().map(|t| t.join().unwrap()).sum();
             (right, false_triggers)
         });

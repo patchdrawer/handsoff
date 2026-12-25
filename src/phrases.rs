@@ -7,6 +7,10 @@ use std::{
 /// Comes before every command.
 pub const WAKE_PHRASE: &str = "hey linux";
 
+pub const WORKSPACES: [&str; 10] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
 // Words that the dictionary lacks, or gives sounds the model does not hear
 const CORRECTIONS: &str = "FIREFOX F AY1 ER0 F AA1 K S\nGHOSTTY G OW1 S T IY1\nCLOSE K L OW1 Z\n";
 
@@ -51,6 +55,12 @@ impl Lexicon {
             .map(|word| self.words.get(word).map(String::as_str))
             .collect::<Option<Vec<_>>>()?;
         (!sounds.is_empty()).then(|| sounds.join(" "))
+    }
+
+    /// For the words of built-in commands, which must be in the dictionary.
+    pub fn command_sounds(&self, command: &str) -> Result<String, String> {
+        self.sounds(command)
+            .ok_or_else(|| format!("the dictionary lacks a word of \"{command}\""))
     }
 }
 
