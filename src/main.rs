@@ -1,13 +1,19 @@
 mod apps;
 mod config;
+mod draw;
+mod grid;
 mod hyprland;
 mod listen;
+mod overlay;
 mod phrases;
+mod pointer;
 
 use std::{env, error::Error, path::PathBuf, process::ExitCode};
 
 use apps::{App, SpokenName};
+use grid::GridCommand;
 use listen::{Heard, Listener, record_microphone};
+use overlay::Overlay;
 use phrases::Lexicon;
 
 /// `Open` and `GoTo` hold the index of the app.
@@ -16,10 +22,11 @@ enum Command {
     GoTo(usize),
     CloseWindow,
     GoToWorkspace(usize),
+    Grid(GridCommand),
 }
 
 impl Command {
-    fn run(&self, apps: &[App]) {
+    fn run(&self, apps: &[App], grid: &mut Option<Overlay>) {
         let (action, result) = match *self {
             Self::Open(app) => (
                 format!("open {}", apps[app].name),
@@ -33,6 +40,16 @@ impl Command {
             Self::GoToWorkspace(number) => (
                 format!("go to workspace {number}"),
                 hyprland::go_to_workspace(number),
+            ),
+            Self::Grid(command) => (
+                match command {
+                    GridCommand::Open => "open the grid".to_owned(),
+                    GridCommand::Zoom(number) => format!("zoom in on {number}"),
+                    GridCommand::Back => "go back in the grid".to_owned(),
+                    GridCommand::Click => "click".to_owned(),
+                    GridCommand::Cancel => "close the grid".to_owned(),
+                },
+                overlay::run(grid, command),
             ),
         };
         match result {
@@ -74,9 +91,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut recorder = record_microphone()?;
     let audio = recorder.stdout.take().ok_or("pw-record has no output")?;
     println!("\nListening. Press Ctrl+C to stop.");
+    let mut grid = None;
     listener.run(audio, |heard| match heard {
-        Heard::Phrase(index) => commands[index].run(&apps),
-        Heard::Workspace(number) => Command::GoToWorkspace(number).run(&apps),
+        Heard::Phrase(index) => commands[index].run(&apps, &mut grid),
+        Heard::Workspace(number) => Command::GoToWorkspace(number).run(&apps, &mut grid),
+        Heard::Grid(command) => Command::Grid(command).run(&apps, &mut grid),
     })?;
 
     Err(format!(
@@ -109,7 +128,9 @@ fn print_overview(
     alias_problems: &[String],
 ) {
     println!("Say \"{wake_phrase}\" and then:");
-    println!("  close window\n  workspace one ... workspace ten\n  open ... / go to ...");
+    println!(
+        "  close window\n  workspace one ... workspace ten\n  open ... / go to ...\n  grid (then a number, click, back or cancel)"
+    );
     println!("\nApps:");
     let mut unnamed = Vec::new();
     let mut unsupported = Vec::new();

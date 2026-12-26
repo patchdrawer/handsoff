@@ -3,7 +3,7 @@
 Control your Linux desktop with your voice. Say "Hey Linux, open Firefox" and it opens.
 
 The goal is to use the whole computer without a keyboard or mouse, for people who can't use them or
-for whom it hurts. Opening apps and switching windows work today. Clicking and typing come next.
+for whom it hurts. Opening apps, switching windows and clicking work today. Typing comes next.
 
 Speech recognition runs on your own computer. Handsoff only listens for a fixed list of commands. It
 doesn't transcribe or save what you say, and nothing is sent over the network.
@@ -14,7 +14,7 @@ Early and experimental. It has been tested with one person's voice, on NixOS wit
 
 - [x] Open installed apps
 - [x] Close and switch windows, change workspaces (Hyprland only)
-- [ ] Click anywhere with a numbered grid
+- [x] Click anywhere with a numbered grid
 - [ ] Type, scroll and dictate
 
 ## Requirements
@@ -25,6 +25,9 @@ Early and experimental. It has been tested with one person's voice, on NixOS wit
 
 Opening apps doesn't depend on a specific desktop, but only Hyprland has been tried. The window and
 workspace commands need Hyprland with a Lua config (`hyprland.lua`).
+
+The grid needs the `wlr-layer-shell` and `wlr-virtual-pointer` protocols. Hyprland, Sway and similar desktops
+have both. KDE and GNOME don't, so the grid doesn't work there yet.
 
 ## Usage
 
@@ -42,6 +45,7 @@ Say "Hey Linux" and then:
   close window
   workspace one ... workspace ten
   open ... / go to ...
+  grid (then a number, click, back or cancel)
 
 Apps:
   Firefox / Web Browser
@@ -53,6 +57,18 @@ Listening. Press Ctrl+C to stop.
 
 "Close window" closes the window that has focus. "Go to" switches to a window of an app that is already
 open.
+
+### Clicking with the grid
+
+Say "Hey Linux, grid" to split the screen into nine numbered parts. Then you don't need "Hey Linux" until the
+grid closes:
+
+- **A number** zooms into that part. Three or four numbers are enough for most links and buttons.
+- **"Click"** clicks on the red dot and closes the grid.
+- **"Back"** undoes the last zoom.
+- **"Cancel"** closes the grid. It also closes after 20 seconds without a command.
+
+If a number isn't heard, the grid doesn't change, so look before you say "click".
 
 ### Changing the wake phrase
 
@@ -81,6 +97,7 @@ This also works for giving an app a second name, like `music = spotify`.
 ## Known limits
 
 - Commands are in English only.
+- The grid only does left clicks, and only on the monitor that has focus.
 - Apps that run in a terminal can't be opened yet.
 - With around 50 app names, it sometimes picks a short name that sounds similar to the right one.
 - Sentences that sound a lot like a command can trigger it.
@@ -96,7 +113,7 @@ cargo fmt --check
 ```
 
 To measure how well it understands you, record some commands. The file name is what you say
-after "Hey Linux", followed by a number:
+after "Hey Linux", followed by a number. For example, `grid six one click-1.raw`:
 
 ```sh
 mkdir -p recordings/commands recordings/other
@@ -116,6 +133,7 @@ The `recordings` folder is ignored by git.
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) for speech recognition
 - [freedesktop-desktop-entry](https://github.com/pop-os/freedesktop-desktop-entry) for finding apps
+- [smithay-client-toolkit](https://github.com/Smithay/client-toolkit) for showing the grid
 
 ## Licence
 

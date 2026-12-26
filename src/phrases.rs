@@ -4,13 +4,29 @@ use std::{
     path::Path,
 };
 
-use crate::config;
+use crate::{config, grid::GridCommand};
 
 /// Comes before every command, unless the user chose another one.
 pub const DEFAULT_WAKE_PHRASE: &str = "Hey Linux";
 
 pub const WORKSPACES: [&str; 10] = [
     "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
+/// What can be said without the wake phrase while the grid is open.
+pub const GRID_WORDS: [(&str, GridCommand); 12] = [
+    ("one", GridCommand::Zoom(1)),
+    ("two", GridCommand::Zoom(2)),
+    ("three", GridCommand::Zoom(3)),
+    ("four", GridCommand::Zoom(4)),
+    ("five", GridCommand::Zoom(5)),
+    ("six", GridCommand::Zoom(6)),
+    ("seven", GridCommand::Zoom(7)),
+    ("eight", GridCommand::Zoom(8)),
+    ("nine", GridCommand::Zoom(9)),
+    ("back", GridCommand::Back),
+    ("click", GridCommand::Click),
+    ("cancel", GridCommand::Cancel),
 ];
 
 // Words that the dictionary lacks, or gives sounds the model does not hear

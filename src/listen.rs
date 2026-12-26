@@ -8,12 +8,17 @@ use std::{
 
 use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineStream};
 
-use crate::phrases::{Lexicon, WORKSPACES};
+use crate::{
+    grid::GridCommand,
+    phrases::{GRID_WORDS, Lexicon, WORKSPACES},
+};
 
 const SAMPLE_RATE: i32 = 16_000;
 const CHUNK_BYTES: usize = 3_200; // 100 ms of 16-bit mono
 const REPLAYED_CHUNKS: usize = 15;
 const CHUNKS_TO_SAY_NUMBER: usize = 20;
+const GRID_WARM_UP_CHUNKS: usize = 10;
+const CHUNKS_UNTIL_GRID_CLOSES: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heard {
@@ -21,6 +26,8 @@ pub enum Heard {
     Phrase(usize),
     /// The number of the workspace.
     Workspace(usize),
+    /// Also closes the grid after a while without commands, or when another command is heard.
+    Grid(GridCommand),
 }
 
 /// After a start as long as "hey linux workspace", short numbers win over the right one.
@@ -28,11 +35,13 @@ pub enum Heard {
 pub struct Listener {
     phrases: KeywordSpotter,
     workspace_start: usize,
+    grid_start: usize,
     workspaces: KeywordSpotter,
+    grid: KeywordSpotter,
 }
 
 impl Listener {
-    /// Takes phrases as sounds, see [`Lexicon::sounds`]. Workspace commands are always included.
+    /// Takes phrases as sounds, see [`Lexicon::sounds`]. Workspace and grid commands are always included.
     pub fn new(
         model_dir: &Path,
         lexicon: &Lexicon,
@@ -40,12 +49,18 @@ impl Listener {
         phrases: &[String],
     ) -> Result<Self, Box<dyn Error>> {
         let workspace_start = phrases.len();
+        let grid_start = workspace_start + 1;
         let mut phrases = phrases.to_vec();
         phrases.push(lexicon.command_sounds(&format!("{wake_phrase} workspace"))?);
+        phrases.push(lexicon.command_sounds(&format!("{wake_phrase} grid"))?);
         let workspaces = WORKSPACES
             .iter()
             .map(|number| lexicon.command_sounds(&format!("workspace {number}")))
             .collect::<Result<Vec<_>, _>>()?;
+        let grid: Vec<String> = GRID_WORDS
+            .iter()
+            .map(|(word, _)| lexicon.command_sounds(word))
+            .collect::<Result<_, _>>()?;
 
         let config = KeywordSpotterConfig {
             // At the default of 1.0, clearly spoken commands are often missed
@@ -62,12 +77,20 @@ impl Listener {
             num_trailing_blanks: 3,
             ..Default::default()
         };
-        let workspaces = create_spotter(config, model_dir, &workspaces)?;
+        let workspaces = create_spotter(config.clone(), model_dir, &workspaces)?;
+        let config = KeywordSpotterConfig {
+            // Single words score lower than whole commands
+            keywords_threshold: 0.1,
+            ..config
+        };
+        let grid = create_spotter(config, model_dir, &grid)?;
 
         Ok(Self {
             phrases,
             workspace_start,
+            grid_start,
             workspaces,
+            grid,
         })
     }
 
@@ -76,6 +99,7 @@ impl Listener {
         let stream = self.phrases.create_stream();
         let mut recent = VecDeque::with_capacity(REPLAYED_CHUNKS);
         let mut number: Option<(OnlineStream, usize)> = None;
+        let mut grid: Option<(OnlineStream, usize)> = None;
         let mut chunk = [0; CHUNK_BYTES];
         loop {
             match audio.read_exact(&mut chunk) {
@@ -100,12 +124,47 @@ impl Listener {
                 }
             }
 
+            if let Some((stream, chunks_left)) = &mut grid {
+                stream.accept_waveform(SAMPLE_RATE, &samples);
+                *chunks_left -= 1;
+                let mut closed = false;
+                // No reset after a word, because that loses the next one when it follows quickly
+                while !closed && let Some(index) = next_phrase(&self.grid, stream) {
+                    let command = GRID_WORDS[index].1;
+                    heard(Heard::Grid(command));
+                    *chunks_left = CHUNKS_UNTIL_GRID_CLOSES;
+                    closed = matches!(command, GridCommand::Click | GridCommand::Cancel);
+                }
+                if *chunks_left == 0 {
+                    heard(Heard::Grid(GridCommand::Cancel));
+                    closed = true;
+                }
+                if closed {
+                    grid = None;
+                }
+            }
+
             stream.accept_waveform(SAMPLE_RATE, &samples);
             if recent.len() == REPLAYED_CHUNKS {
                 recent.pop_front();
             }
             recent.push_back(samples);
             while let Some(index) = next_phrase(&self.phrases, &stream) {
+                self.phrases.reset(&stream);
+                if index == self.grid_start {
+                    heard(Heard::Grid(GridCommand::Open));
+                    // Without some sound before it, the first word is often missed
+                    let stream = self.grid.create_stream();
+                    for samples in recent.iter().rev().take(GRID_WARM_UP_CHUNKS).rev() {
+                        stream.accept_waveform(SAMPLE_RATE, samples);
+                    }
+                    while next_phrase(&self.grid, &stream).is_some() {}
+                    grid = Some((stream, CHUNKS_UNTIL_GRID_CLOSES));
+                    continue;
+                }
+                if grid.take().is_some() {
+                    heard(Heard::Grid(GridCommand::Cancel));
+                }
                 if index == self.workspace_start {
                     let stream = self.workspaces.create_stream();
                     for samples in &recent {
@@ -148,7 +207,6 @@ fn next_phrase(spotter: &KeywordSpotter, stream: &OnlineStream) -> Option<usize>
         spotter.decode(stream);
         let result = spotter.get_result(stream);
         if let Some(index) = result.and_then(|r| r.keyword.parse().ok()) {
-            spotter.reset(stream);
             return Some(index);
         }
     }
@@ -255,7 +313,9 @@ mod tests {
         let recordings = raw_files("recordings/commands");
         let mut commands: Vec<String> = recordings.iter().map(|path| command_of(path)).collect();
         commands.dedup();
-        commands.retain(|command| !command.starts_with("workspace "));
+        commands.retain(|command| {
+            !command.starts_with("workspace ") && command.split(' ').next() != Some("grid")
+        });
         let model_dir = model_dir();
         let lexicon = Lexicon::load(&model_dir).unwrap();
         let phrases: Vec<String> = commands
@@ -270,11 +330,17 @@ mod tests {
         let name = |heard: Heard| match heard {
             Heard::Phrase(index) => commands[index].clone(),
             Heard::Workspace(number) => format!("workspace {}", WORKSPACES[number - 1]),
+            Heard::Grid(GridCommand::Open) => "grid".to_owned(),
+            Heard::Grid(command) => {
+                let word = GRID_WORDS.iter().find(|(_, c)| *c == command);
+                word.unwrap().0.to_owned()
+            }
         };
         let score = |path: &PathBuf| {
             let heard = hear(&listener, &fs::read(path).unwrap());
             let expected = command_of(path);
-            let ok = matches!(heard[..], [(command, _)] if name(command) == expected);
+            let names: Vec<String> = heard.iter().map(|&(command, _)| name(command)).collect();
+            let ok = names.join(" ") == expected;
             let heard: Vec<String> = heard
                 .iter()
                 .map(|&(command, delay)| format!("{} after {delay:.2} s", name(command)))
