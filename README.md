@@ -58,6 +58,33 @@ Listening. Press Ctrl+C to stop.
 "Close window" closes the window that has focus. "Go to" switches to a window of an app that is already
 open.
 
+### Starting it with the desktop (NixOS)
+
+Add Handsoff to the flake of your system:
+
+```nix
+inputs.handsoff.url = "github:patchdrawer/handsoff";
+```
+
+Don't let it follow your own nixpkgs, because the speech library has to be the version Handsoff was made for.
+Then add these to the modules of your system:
+
+```nix
+inputs.handsoff.nixosModules.default
+{ services.handsoff.enable = true; }
+```
+
+Handsoff now starts and stops with your desktop, and starts again if the microphone disappears. This needs a
+session that uses `graphical-session.target`, such as Hyprland started with UWSM.
+
+After installing apps or changing the files in `~/.config/handsoff`, restart it. Apps you opened stay open:
+
+```sh
+systemctl --user restart handsoff
+```
+
+To see the names it knows and the commands it recognized, run `journalctl --user -u handsoff`.
+
 ### Clicking with the grid
 
 Say "Hey Linux, grid" to split the screen into nine numbered parts. Then you don't need "Hey Linux" until the

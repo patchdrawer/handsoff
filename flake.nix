@@ -37,6 +37,23 @@
       {
         packages.model = model;
 
+        packages.default = pkgs.rustPlatform.buildRustPackage {
+          pname = "handsoff";
+          version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
+          src = self;
+          cargoLock.lockFile = ./Cargo.lock;
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          buildInputs = [ pkgs.sherpa-onnx pkgs.onnxruntime ];
+          env.HANDSOFF_MODEL_DIR = "${model}";
+          # hyprctl is not included, because it has to match the Hyprland that is running
+          postInstall = ''
+            wrapProgram $out/bin/handsoff \
+              --set-default HANDSOFF_MODEL_DIR ${model} \
+              --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.pipewire ]}
+          '';
+          meta.mainProgram = "handsoff";
+        };
+
         devShells.default = pkgs.mkShell {
           buildInputs = [
             rustToolchain
@@ -48,5 +65,28 @@
           HANDSOFF_MODEL_DIR = "${model}";
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
         };
-      });
+      }) // {
+      nixosModules.default = { config, lib, pkgs, ... }: {
+        options.services.handsoff.enable = lib.mkEnableOption "Handsoff, voice control for the desktop";
+
+        config = lib.mkIf config.services.handsoff.enable {
+          systemd.user.services.handsoff = {
+            description = "Handsoff voice control";
+            wantedBy = [ "graphical-session.target" ];
+            partOf = [ "graphical-session.target" ];
+            after = [ "graphical-session.target" ];
+            # Opened apps need the PATH of the desktop session
+            enableDefaultPath = false;
+            serviceConfig = {
+              ExecStart = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+              Restart = "on-failure";
+              RestartSec = 5;
+              # Opened apps stay open when Handsoff stops or restarts
+              KillMode = "process";
+              OOMPolicy = "continue";
+            };
+          };
+        };
+      };
+    };
 }
