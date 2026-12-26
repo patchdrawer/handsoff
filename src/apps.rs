@@ -1,6 +1,5 @@
 use std::{
     collections::HashSet,
-    env, fs,
     io::{self, ErrorKind},
     os::unix::process::CommandExt,
     path::PathBuf,
@@ -10,7 +9,7 @@ use std::{
 
 use freedesktop_desktop_entry::{DesktopEntry, Iter, current_desktop, default_paths};
 
-use crate::phrases::Lexicon;
+use crate::{config, phrases::Lexicon};
 
 pub struct App {
     pub id: String,
@@ -84,28 +83,8 @@ pub struct Alias {
     app_id: String,
 }
 
-pub fn aliases_path() -> Option<PathBuf> {
-    let config = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(env::home_dir()?.join(".config")))?;
-    Some(config.join("handsoff/aliases"))
-}
-
-pub fn load_aliases() -> Result<Vec<Alias>, String> {
-    let Some(path) = aliases_path() else {
-        return Ok(Vec::new());
-    };
-    match fs::read_to_string(&path) {
-        Ok(text) => parse_aliases(&text).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("could not read {}: {e}", path.display())),
-    }
-}
-
-fn parse_aliases(text: &str) -> Result<Vec<Alias>, String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+pub fn parse_aliases(text: &str) -> Result<Vec<Alias>, String> {
+    config::lines(text)
         .map(|line| {
             let (spoken, app_id) = line
                 .split_once('=')
@@ -166,6 +145,8 @@ pub fn spoken_names(apps: &[App], aliases: &[Alias], lexicon: &Lexicon) -> Vec<S
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs};
+
     use super::*;
 
     fn app(id: &str, name: &str, generic_name: Option<&str>) -> App {

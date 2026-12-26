@@ -1,4 +1,5 @@
 mod apps;
+mod config;
 mod hyprland;
 mod listen;
 mod phrases;
@@ -7,7 +8,7 @@ use std::{env, error::Error, path::PathBuf, process::ExitCode};
 
 use apps::{App, SpokenName};
 use listen::{Heard, Listener, record_microphone};
-use phrases::{Lexicon, WAKE_PHRASE};
+use phrases::Lexicon;
 
 /// `Open` and `GoTo` hold the index of the app.
 enum Command {
@@ -58,11 +59,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let lexicon = Lexicon::load(&model_dir)?;
     let apps = apps::installed();
-    let names = apps::spoken_names(&apps, &apps::load_aliases()?, &lexicon);
-    print_overview(&apps, &names);
+    let aliases = config::load("aliases", apps::parse_aliases)?;
+    let names = apps::spoken_names(&apps, &aliases, &lexicon);
+    let wake_phrase = config::load("wake-phrase", |text| {
+        phrases::parse_wake_phrase(text, &lexicon)
+    })?;
+    print_overview(&wake_phrase, &apps, &names);
 
-    let (phrases, commands): (Vec<_>, Vec<_>) = commands(&names, &lexicon)?.into_iter().unzip();
-    let listener = Listener::new(&model_dir, &lexicon, &phrases)?;
+    let (phrases, commands): (Vec<_>, Vec<_>) = commands(&wake_phrase, &names, &lexicon)?
+        .into_iter()
+        .unzip();
+    let listener = Listener::new(&model_dir, &lexicon, &wake_phrase, &phrases)?;
     let mut recorder = record_microphone()?;
     let audio = recorder.stdout.take().ok_or("pw-record has no output")?;
     println!("\nListening. Press Ctrl+C to stop.");
@@ -79,8 +86,12 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 /// Returns the sounds of each command, except for workspaces, which the listener handles.
-fn commands(names: &[SpokenName], lexicon: &Lexicon) -> Result<Vec<(String, Command)>, String> {
-    let sounds = |words: &str| lexicon.command_sounds(&format!("{WAKE_PHRASE} {words}"));
+fn commands(
+    wake_phrase: &str,
+    names: &[SpokenName],
+    lexicon: &Lexicon,
+) -> Result<Vec<(String, Command)>, String> {
+    let sounds = |words: &str| lexicon.command_sounds(&format!("{wake_phrase} {words}"));
     let mut commands = vec![(sounds("close window")?, Command::CloseWindow)];
     let (open, go_to) = (sounds("open")?, sounds("go to")?);
     for name in names {
@@ -90,8 +101,8 @@ fn commands(names: &[SpokenName], lexicon: &Lexicon) -> Result<Vec<(String, Comm
     Ok(commands)
 }
 
-fn print_overview(apps: &[App], names: &[SpokenName]) {
-    println!("Say \"Hey Linux\" and then:");
+fn print_overview(wake_phrase: &str, apps: &[App], names: &[SpokenName]) {
+    println!("Say \"{wake_phrase}\" and then:");
     println!("  close window\n  workspace one ... workspace ten\n  open ... / go to ...");
     println!("\nApps:");
     let mut unnamed = Vec::new();
@@ -111,7 +122,7 @@ fn print_overview(apps: &[App], names: &[SpokenName]) {
         }
     }
     if !unnamed.is_empty()
-        && let Some(path) = apps::aliases_path()
+        && let Some(path) = config::path("aliases")
     {
         println!(
             "\nNo known pronunciation. Add `words that sound like it = app id` to {}:\n{}",

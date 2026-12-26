@@ -54,6 +54,18 @@ Listening. Press Ctrl+C to stop.
 "Close window" closes the window that has focus. "Go to" switches to a window of an app that is already
 open.
 
+### Changing the wake phrase
+
+To say something other than "Hey Linux", write it in `~/.config/handsoff/wake-phrase` and restart
+Handsoff:
+
+```
+computer
+```
+
+It replaces "Hey Linux". Pick something you don't say often, because a common word can trigger commands by
+accident. If Handsoff doesn't know how to pronounce it, write English words that sound the same.
+
 ### Names it can't pronounce
 
 Handsoff looks up how to pronounce app names in an English dictionary. Names that aren't in it are

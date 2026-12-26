@@ -8,7 +8,7 @@ use std::{
 
 use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineStream};
 
-use crate::phrases::{Lexicon, WAKE_PHRASE, WORKSPACES};
+use crate::phrases::{Lexicon, WORKSPACES};
 
 const SAMPLE_RATE: i32 = 16_000;
 const CHUNK_BYTES: usize = 3_200; // 100 ms of 16-bit mono
@@ -36,11 +36,12 @@ impl Listener {
     pub fn new(
         model_dir: &Path,
         lexicon: &Lexicon,
+        wake_phrase: &str,
         phrases: &[String],
     ) -> Result<Self, Box<dyn Error>> {
         let workspace_start = phrases.len();
         let mut phrases = phrases.to_vec();
-        phrases.push(lexicon.command_sounds(&format!("{WAKE_PHRASE} workspace"))?);
+        phrases.push(lexicon.command_sounds(&format!("{wake_phrase} workspace"))?);
         let workspaces = WORKSPACES
             .iter()
             .map(|number| lexicon.command_sounds(&format!("workspace {number}")))
@@ -169,6 +170,7 @@ mod tests {
     use std::{cell::Cell, env, fs, path::PathBuf, thread};
 
     use super::*;
+    use crate::phrases::DEFAULT_WAKE_PHRASE;
 
     fn model_dir() -> PathBuf {
         env::var_os("HANDSOFF_MODEL_DIR").unwrap().into()
@@ -221,7 +223,7 @@ mod tests {
         let model_dir = model_dir();
         let lexicon = Lexicon::load(&model_dir).unwrap();
         let phrases = ["light up", "lovely child"].map(|p| lexicon.sounds(p).unwrap());
-        let listener = Listener::new(&model_dir, &lexicon, &phrases).unwrap();
+        let listener = Listener::new(&model_dir, &lexicon, DEFAULT_WAKE_PHRASE, &phrases).unwrap();
 
         for (file, expected) in [("en_0.wav", 0), ("en_1.wav", 1)] {
             let audio = fs::read(model_dir.join("test_wavs").join(file)).unwrap();
@@ -258,9 +260,13 @@ mod tests {
         let lexicon = Lexicon::load(&model_dir).unwrap();
         let phrases: Vec<String> = commands
             .iter()
-            .map(|command| lexicon.sounds(&format!("{WAKE_PHRASE} {command}")).unwrap())
+            .map(|command| {
+                lexicon
+                    .sounds(&format!("{DEFAULT_WAKE_PHRASE} {command}"))
+                    .unwrap()
+            })
             .collect();
-        let listener = Listener::new(&model_dir, &lexicon, &phrases).unwrap();
+        let listener = Listener::new(&model_dir, &lexicon, DEFAULT_WAKE_PHRASE, &phrases).unwrap();
         let name = |heard: Heard| match heard {
             Heard::Phrase(index) => commands[index].clone(),
             Heard::Workspace(number) => format!("workspace {}", WORKSPACES[number - 1]),

@@ -4,8 +4,10 @@ use std::{
     path::Path,
 };
 
-/// Comes before every command.
-pub const WAKE_PHRASE: &str = "hey linux";
+use crate::config;
+
+/// Comes before every command, unless the user chose another one.
+pub const DEFAULT_WAKE_PHRASE: &str = "Hey Linux";
 
 pub const WORKSPACES: [&str; 10] = [
     "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -64,14 +66,28 @@ impl Lexicon {
     }
 }
 
+pub fn parse_wake_phrase(text: &str, lexicon: &Lexicon) -> Result<String, String> {
+    let mut lines = config::lines(text);
+    let phrase = lines.next().unwrap_or(DEFAULT_WAKE_PHRASE);
+    if lines.next().is_some() {
+        return Err("expected only one wake phrase".to_owned());
+    }
+    if lexicon.sounds(phrase).is_none() {
+        return Err(format!(
+            "no known pronunciation for \"{phrase}\", try English words that sound like it"
+        ));
+    }
+    Ok(phrase.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lexicon() -> Lexicon {
         Lexicon::parse(
-            "OPEN OW1 P AH0 N\nFIREFOX F AY1 ER0 F AO2 K S\nODD XX1 N\n",
-            "<blk> 0\nOW1 1\nP 2\nAH0 3\nN 4\nF 5\nAY1 6\nER0 7\nAO2 8\nK 9\nS 10\n",
+            "HEY HH EY1\nLINUX L IH1 N\nOPEN OW1 P AH0 N\nFIREFOX F AY1 ER0 F AO2 K S\nODD XX1 N\n",
+            "<blk> 0\nOW1 1\nP 2\nAH0 3\nN 4\nF 5\nAY1 6\nER0 7\nAO2 8\nK 9\nS 10\nHH 11\nEY1 12\nL 13\nIH1 14\n",
         )
     }
 
@@ -92,6 +108,15 @@ mod tests {
     fn rejects_unknown_words() {
         assert_eq!(lexicon().sounds("open ghostty"), None);
         assert_eq!(lexicon().sounds("++"), None);
+    }
+
+    #[test]
+    fn reads_the_wake_phrase() {
+        let parse = |text| parse_wake_phrase(text, &lexicon());
+        assert_eq!(parse("").unwrap(), DEFAULT_WAKE_PHRASE);
+        assert_eq!(parse("# mine\n\nOpen Firefox\n").unwrap(), "Open Firefox");
+        assert!(parse("ghostty").is_err());
+        assert!(parse("open\nfirefox").is_err());
     }
 
     #[test]
