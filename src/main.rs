@@ -64,7 +64,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let wake_phrase = config::load("wake-phrase", |text| {
         phrases::parse_wake_phrase(text, &lexicon)
     })?;
-    print_overview(&wake_phrase, &apps, &names);
+    let alias_problems = apps::alias_problems(&apps, &aliases, &lexicon);
+    print_overview(&wake_phrase, &apps, &names, &alias_problems);
 
     let (phrases, commands): (Vec<_>, Vec<_>) = commands(&wake_phrase, &names, &lexicon)?
         .into_iter()
@@ -101,7 +102,12 @@ fn commands(
     Ok(commands)
 }
 
-fn print_overview(wake_phrase: &str, apps: &[App], names: &[SpokenName]) {
+fn print_overview(
+    wake_phrase: &str,
+    apps: &[App],
+    names: &[SpokenName],
+    alias_problems: &[String],
+) {
     println!("Say \"{wake_phrase}\" and then:");
     println!("  close window\n  workspace one ... workspace ten\n  open ... / go to ...");
     println!("\nApps:");
@@ -116,7 +122,7 @@ fn print_overview(wake_phrase: &str, apps: &[App], names: &[SpokenName]) {
         if app.needs_terminal {
             unsupported.push(app.name.as_str());
         } else if spoken.is_empty() {
-            unnamed.push(format!("  {} = {}", app.name, app.id));
+            unnamed.push(format!("  {} (app id: {})", app.name, app.id));
         } else {
             println!("  {}", spoken.join(" / "));
         }
@@ -125,9 +131,15 @@ fn print_overview(wake_phrase: &str, apps: &[App], names: &[SpokenName]) {
         && let Some(path) = config::path("aliases")
     {
         println!(
-            "\nNo known pronunciation. Add `words that sound like it = app id` to {}:\n{}",
-            path.display(),
-            unnamed.join("\n")
+            "\nNot in the English dictionary:\n{}\nTo use them, add words that sound alike to {}, like `row fee = rofi`.",
+            unnamed.join("\n"),
+            path.display()
+        );
+    }
+    if !alias_problems.is_empty() {
+        println!(
+            "\nAliases that don't work:\n  {}",
+            alias_problems.join("\n  ")
         );
     }
     if !unsupported.is_empty() {

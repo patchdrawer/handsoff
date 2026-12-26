@@ -97,6 +97,24 @@ pub fn parse_aliases(text: &str) -> Result<Vec<Alias>, String> {
         .collect()
 }
 
+/// Describes each alias that has no effect, and why.
+pub fn alias_problems(apps: &[App], aliases: &[Alias], lexicon: &Lexicon) -> Vec<String> {
+    aliases
+        .iter()
+        .filter_map(|Alias { spoken, app_id }| {
+            let problem = match apps.iter().find(|app| app.id == *app_id) {
+                None => "no app has this id",
+                Some(app) if app.needs_terminal => "terminal apps can't be opened yet",
+                Some(_) if lexicon.sounds(spoken).is_none() => {
+                    "not in the English dictionary, use words that sound like it"
+                }
+                Some(_) => return None,
+            };
+            Some(format!("{spoken} = {app_id}: {problem}"))
+        })
+        .collect()
+}
+
 /// Something the user can call `apps[app]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpokenName {
@@ -220,6 +238,22 @@ mod tests {
         let mut foo = app("foo", "Foo", None);
         foo.needs_terminal = true;
         assert_eq!(names(&[foo], "bar = foo"), []);
+    }
+
+    #[test]
+    fn explains_aliases_that_do_nothing() {
+        let mut bar = app("bar", "Bar", None);
+        bar.needs_terminal = true;
+        let apps = [app("foo", "Foo", None), bar];
+        let aliases = parse_aliases("m = foo\nrofi = foo\nm = gone\nm = bar").unwrap();
+        assert_eq!(
+            alias_problems(&apps, &aliases, &lexicon()),
+            [
+                "rofi = foo: not in the English dictionary, use words that sound like it",
+                "m = gone: no app has this id",
+                "m = bar: terminal apps can't be opened yet",
+            ]
+        );
     }
 
     #[test]
